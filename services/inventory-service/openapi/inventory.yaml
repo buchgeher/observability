@@ -1,0 +1,205 @@
+openapi: 3.0.3
+info:
+  title: OTel Training — Inventory Service
+  description: Internal PHP/Laravel service that manages stock levels and validates inventory availability.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8082
+components:
+  schemas:
+    RestockRequest:
+      type: object
+      required: [quantity]
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+          example: 50
+    RestockResponse:
+      type: object
+      properties:
+        item:
+          type: string
+          example: "Widget"
+        restocked:
+          type: integer
+          example: 50
+        stock_before:
+          type: integer
+          example: 10
+        stock_after:
+          type: integer
+          example: 60
+    CheckInventoryRequest:
+      type: object
+      required: [item, quantity]
+      properties:
+        item:
+          type: string
+          example: "Widget-1"
+        quantity:
+          type: integer
+          minimum: 1
+          example: 3
+    CheckInventoryResponse:
+      type: object
+      properties:
+        available:
+          type: boolean
+          example: true
+        stock_level:
+          type: integer
+          example: 42
+        item:
+          type: string
+          example: "Widget-1"
+    StockLevel:
+      type: object
+      properties:
+        item:
+          type: string
+          example: "Widget-1"
+        stock_level:
+          type: integer
+          example: 42
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          example: "out of stock"
+        stock_level:
+          type: integer
+          example: 0
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: inventoryHealth
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: inventory-service
+  /inventory/check:
+    post:
+      summary: Check item availability
+      description: Verifies whether the requested quantity of an item is available in stock.
+      operationId: checkInventory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckInventoryRequest'
+      responses:
+        "200":
+          description: Item is available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckInventoryResponse'
+        "409":
+          description: Out of stock
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "400":
+          description: Bad request — invalid payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /inventory/{item}/restock:
+    post:
+      summary: Restock an item
+      description: Increases the stock level of an item by the specified quantity. Exports `inventory.restock.total` counter and updated `inventory.stock_level` gauge to the configured OTLP endpoint.
+      operationId: restockItem
+      parameters:
+        - name: item
+          in: path
+          required: true
+          description: Item name
+          schema:
+            type: string
+            enum: [Widget, Gadget, Doohickey, Thingamajig]
+            example: "Widget"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestockRequest'
+      responses:
+        "200":
+          description: Item restocked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestockResponse'
+        "400":
+          description: Bad request — quantity must be a positive integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Unknown item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /inventory/{item}:
+    get:
+      summary: Get stock level for an item
+      description: Returns the current stock level for the specified item.
+      operationId: getStockLevel
+      parameters:
+        - name: item
+          in: path
+          required: true
+          description: Item name/SKU to look up
+          schema:
+            type: string
+            example: "Widget-1"
+      responses:
+        "200":
+          description: Stock level retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockLevel'
+        "404":
+          description: Item not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'

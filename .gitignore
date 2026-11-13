@@ -1,0 +1,21 @@
+# Binaries and build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+api-gateway
+order-service
+fulfillment-service
+
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Environment files
+*.local
+
+# Vendor / dependencies
+vendor/
+node_modules/
