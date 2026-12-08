@@ -1,0 +1,132 @@
+openapi: 3.0.3
+info:
+  title: OTel Training — Order Service
+  description: Internal service that creates orders and publishes events to Kafka.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8081
+components:
+  schemas:
+    CreateOrderRequest:
+      type: object
+      required: [item, quantity]
+      properties:
+        item:
+          type: string
+          example: "Widget-1"
+        quantity:
+          type: integer
+          minimum: 1
+          example: 3
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "d290f1ee-6c54-4b01-90e6-d701748f0851"
+        item:
+          type: string
+          example: "Widget-1"
+        quantity:
+          type: integer
+          example: 3
+        status:
+          type: string
+          enum: [created, fulfilled, failed]
+          example: "created"
+        created_at:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00Z"
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          example: "order not found"
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: ordersHealth
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: order-service
+  /orders:
+    post:
+      summary: Create a new order
+      operationId: createOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+      responses:
+        "201":
+          description: Order created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        "400":
+          description: Bad request — invalid payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "409":
+          description: Out of stock — inventory check failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /orders/{id}:
+    get:
+      summary: Get order by ID
+      operationId: getOrder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the order
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Order found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        "404":
+          description: Order not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'

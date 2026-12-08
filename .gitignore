@@ -4,9 +4,9 @@
 *.dll
 *.so
 *.dylib
-api-gateway
-order-service
-fulfillment-service
+/api-gateway
+/order-service
+/fulfillment-service
 
 # IDE / OS
 .DS_Store

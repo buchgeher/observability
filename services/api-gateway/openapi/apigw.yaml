@@ -1,0 +1,407 @@
+openapi: 3.0.3
+info:
+  title: OTel Training — API Gateway
+  description: Public entry point. All /api/orders endpoints require a Bearer JWT obtained via DEX.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    oauth2Dex:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:5556/dex/auth
+          tokenUrl: http://localhost:5556/dex/token
+          scopes:
+            openid: OpenID Connect
+            profile: User profile
+            email: User email
+  schemas:
+    CreateOrderRequest:
+      type: object
+      required: [item, quantity]
+      properties:
+        item: { type: string, example: "Widget-1" }
+        quantity: { type: integer, minimum: 1, example: 3 }
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        item: { type: string }
+        quantity: { type: integer }
+        status: { type: string, enum: [created, fulfilled, failed] }
+        created_at: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+tags:
+  - name: Health
+    description: Service health check
+  - name: Orders
+    description: Order management endpoints
+  - name: Inventory
+    description: Inventory management — restock items or set stock levels directly
+  - name: "Lab 1 — Logs"
+    description: |
+      Endpoints to generate log entries visible in Dash0.
+      Call these while watching the Logs view — query with `{service_name="api-gateway"}`.
+  - name: "Lab 2 — Distributed Tracing"
+    description: |
+      Endpoints that trigger the full distributed trace:
+      api-gateway → order-service → Kafka → fulfillment-service.
+      Find the traces in Dash0 and follow the complete call chain.
+  - name: "Lab 3 — Metrics"
+    description: |
+      `POST /api/orders` also drives all Lab 3 metrics in the inventory-service:
+      - `inventory.checks.total` — Counter, tagged by item and availability
+      - `inventory.stock_level` — ObservableGauge, current stock per item
+      - `inventory.check.duration` — Histogram, p50/p95/p99 check latency
+      - `inventory.active_checks` — UpDownCounter, requests in flight
+
+      Use `POST /api/inventory/{item}/restock` to replenish stock between demo runs.
+  - name: "Lab 6 — SLOs"
+    description: |
+      Start a 15-minute background burn to generate SLO-visible errors.
+      Sends 1 request/second: 70% good (Widget) + 30% errors (Thingamajig → 409).
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      operationId: health
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: api-gateway }
+  /api/lab/logs:
+    get:
+      tags: ["Lab 1 — Logs"]
+      summary: Generate INFO log entries
+      description: |
+        Creates 5 structured INFO log entries (catalog fetch, pricing, inventory check).
+        All entries are correlated with the current request trace — in Dash0 you can jump
+        directly from a log entry to its parent span.
+      operationId: labLogs
+      responses:
+        "200":
+          description: Log entries created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  message: { type: string }
+  /api/lab/logs/noisy:
+    get:
+      tags: ["Lab 1 — Logs"]
+      summary: Generate WARN and ERROR log entries
+      description: |
+        Creates 7 log entries across levels: 3 INFO, 2 WARN, 2 ERROR.
+        Simulates a degraded request (payment gateway failure, email timeout, fallback).
+        Use the Dash0 Logs filter `level = ERROR` or `level = WARN` to find them.
+      operationId: labLogsNoisy
+      responses:
+        "200":
+          description: Log entries created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: degraded }
+                  message: { type: string }
+  /api/orders:
+    post:
+      tags: ["Lab 2 — Distributed Tracing", Orders]
+      summary: "Lab 2a: Create a new order"
+      description: |
+        Creates an order and publishes it to Kafka. The fulfillment-service consumes
+        the message asynchronously — the full trace spans four services.
+
+        **Scenario 1 — Successful order (full 4-service trace):**
+        ```
+        curl -s -X POST http://localhost:8080/api/orders \
+          -H "Content-Type: application/json" \
+          -d '{"item": "Widget", "quantity": 2}'
+        ```
+
+        **Scenario 2 — Out of stock (trace ends at inventory-service with 409):**
+        ```
+        curl -s -X POST http://localhost:8080/api/orders \
+          -H "Content-Type: application/json" \
+          -d '{"item": "Thingamajig", "quantity": 1}'
+        ```
+      operationId: createOrder
+      security:
+        - bearerAuth: []
+        - oauth2Dex: [openid, profile, email]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            examples:
+              successful_order:
+                summary: "Scenario 1: Successful order — full 4-service trace"
+                value:
+                  item: "Widget"
+                  quantity: 2
+              out_of_stock:
+                summary: "Scenario 2: Out of stock — trace ends at inventory-service with 409"
+                value:
+                  item: "Thingamajig"
+                  quantity: 1
+      responses:
+        "201":
+          description: Order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        "401":
+          description: Unauthorized — missing or invalid Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "409":
+          description: Out of stock — inventory check returned 409
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/orders/{id}:
+    get:
+      tags: [Orders, "Lab 2 — Distributed Tracing"]
+      summary: "Lab 2b: Get order by ID"
+      description: |
+        Returns the order and its current status. Use the `id` from the `POST /api/orders` response.
+
+        ```
+        curl http://localhost:8080/api/orders/<id>
+        ```
+      operationId: getOrder
+      security:
+        - bearerAuth: []
+        - oauth2Dex: [openid, profile, email]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Order found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Order not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/inventory/{item}/stock:
+    put:
+      tags: [Inventory]
+      summary: Set stock level for an item
+      description: |
+        Sets the stock level of an item to an exact quantity.
+        Use this to reset stock to a known state before or after demo runs.
+        Also exports an updated `inventory.stock_level` gauge to Dash0.
+      operationId: setStockLevel
+      parameters:
+        - name: item
+          in: path
+          required: true
+          description: Item name
+          schema:
+            type: string
+            enum: [Widget, Gadget, Doohickey, Thingamajig]
+            example: "Widget"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  minimum: 0
+                  example: 200
+      responses:
+        "200":
+          description: Stock level updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item: { type: string, example: "Widget" }
+                  stock_before: { type: integer, example: 50 }
+                  stock_after: { type: integer, example: 200 }
+        "400":
+          description: quantity must be a non-negative integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Unknown item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/inventory/{item}/restock:
+    post:
+      tags: [Inventory, "Lab 3 — Metrics"]
+      summary: Restock an inventory item
+      description: |
+        Increases the stock level of an item in the inventory-service.
+        Also exports `inventory.restock.total` and `inventory.stock_level` metrics to Dash0.
+        Use this to reset stock levels before or after a Lab 3 demo run.
+      operationId: restockItem
+      parameters:
+        - name: item
+          in: path
+          required: true
+          description: Item name
+          schema:
+            type: string
+            enum: [Widget, Gadget, Doohickey, Thingamajig]
+            example: "Widget"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  minimum: 1
+                  example: 50
+      responses:
+        "200":
+          description: Item restocked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item: { type: string, example: "Widget" }
+                  restocked: { type: integer, example: 50 }
+                  stock_before: { type: integer, example: 10 }
+                  stock_after: { type: integer, example: 60 }
+        "400":
+          description: quantity must be a positive integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Unknown item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/lab/slo-burn:
+    post:
+      tags: ["Lab 6 — SLOs"]
+      summary: Start SLO budget burn
+      description: |
+        Starts a background goroutine that sends 1 request/second for the specified duration.
+        70% are successful Widget orders (span status UNSET), 30% are Thingamajig orders
+        that always fail with 409 (span status ERROR). Automatically resets Widget stock
+        to 50 000 so good orders succeed throughout.
+
+        ```
+        curl -s -X POST http://localhost:8080/api/lab/slo-burn \
+          -H "Content-Type: application/json" \
+          -d '{"duration_seconds": 900, "error_ratio": 0.3}'
+        ```
+      operationId: startSloBurn
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                duration_seconds:
+                  type: integer
+                  default: 900
+                  description: How long to run (seconds). Default 15 minutes.
+                error_ratio:
+                  type: number
+                  default: 0.3
+                  description: Fraction of requests that should fail (0–1). Default 30%.
+      responses:
+        "200":
+          description: Burn started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: started }
+                  duration_seconds: { type: integer, example: 900 }
+                  error_ratio: { type: number, example: 0.3 }
+                  message: { type: string }
+    delete:
+      tags: ["Lab 6 — SLOs"]
+      summary: Stop SLO budget burn
+      description: Cancels a running SLO burn immediately.
+      operationId: stopSloBurn
+      responses:
+        "200":
+          description: Burn stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: stopped }
+
+  /api/orders/broken:
+    get:
+      tags: ["Lab 1 — Logs", "Lab 2 — Distributed Tracing"]
+      summary: "Lab 1c / Lab 2c: Broken endpoint — always returns 500"
+      description: |
+        Simulates an internal server error — no inventory check, no Kafka publish.
+        Generates an error-level log entry (Lab 1) and an error span visible in Dash0 Traces (Lab 2).
+
+        ```
+        curl http://localhost:8080/api/orders/broken
+        ```
+      operationId: brokenEndpoint
+      responses:
+        "500":
+          description: Always fails
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
