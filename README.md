@@ -38,6 +38,23 @@ Hands-on training application covering distributed tracing, metrics, structured 
 
 ---
 
+## 📦 Pre-pull Docker Images (Before the Lecture)
+
+To save time during the lecture, please pull all required infrastructure images in advance at home:
+
+```bash
+docker pull otel/opentelemetry-collector-contrib:0.114.0
+docker pull prom/prometheus:v3.0.0
+docker pull grafana/tempo:2.6.1
+docker pull grafana/loki:3.2.1
+docker pull grafana/grafana:11.3.0
+docker pull postgres:16-alpine
+docker pull apache/kafka:3.9.0
+docker pull ghcr.io/kafbat/kafka-ui:v1.1.0
+```
+
+---
+
 ## 🚀 Quick Start
 
 ### Prerequisites

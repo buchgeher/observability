@@ -11,10 +11,17 @@ processors:
     timeout: 1s
     send_batch_size: 1024
 
+connectors:
+  servicegraph: {}
+
 exporters:
   prometheus:
     endpoint: "0.0.0.0:8889"
     namespace: "app"
+    send_timestamps: true
+
+  prometheus/servicegraph:
+    endpoint: "0.0.0.0:8890"
     send_timestamps: true
 
   otlp/tempo:
@@ -35,12 +42,17 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp/tempo, debug]
+      exporters: [otlp/tempo, servicegraph, debug]
 
     metrics:
       receivers: [otlp]
       processors: [batch]
       exporters: [prometheus, debug]
+
+    metrics/servicegraph:
+      receivers: [servicegraph]
+      processors: [batch]
+      exporters: [prometheus/servicegraph]
 
     logs:
       receivers: [otlp]
